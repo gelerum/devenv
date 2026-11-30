@@ -60,10 +60,11 @@ ARG DOTFILES_REF=a5e20e0ea42094678d93092eed7f2a2d1e156a1e
 # своей папкой: --build-context dotfiles=<путь> (just build), тогда клон не нужен
 FROM ubuntu:${UBUNTU_VERSION}@${UBUNTU_DIGEST} AS dotfiles-git
 ARG APT_SNAPSHOT DOTFILES_REPO DOTFILES_REF
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates \
- && apt-get update -o APT::Update::Error-Mode=any --snapshot "$APT_SNAPSHOT" \
- && apt-get install -y --no-install-recommends --snapshot "$APT_SNAPSHOT" git \
+COPY --chmod=755 scripts/retry-build-step.sh /usr/local/bin/retry-build-step
+RUN retry-build-step apt-get update -o APT::Update::Error-Mode=any \
+ && retry-build-step apt-get install -y --no-install-recommends ca-certificates \
+ && retry-build-step apt-get update -o APT::Update::Error-Mode=any --snapshot "$APT_SNAPSHOT" \
+ && retry-build-step apt-get install -y --no-install-recommends --snapshot "$APT_SNAPSHOT" git \
  && git init -q /dotfiles \
  && git -C /dotfiles fetch -q --depth 1 "$DOTFILES_REPO" "$DOTFILES_REF" \
  && git -C /dotfiles checkout -q FETCH_HEAD
@@ -74,12 +75,14 @@ COPY --from=dotfiles-git /dotfiles /
 FROM ubuntu:${UBUNTU_VERSION}@${UBUNTU_DIGEST}
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 IN_CONTAINER=1
 
-# Для snapshot.ubuntu.com нужен https, поэтому сначала ca-certificates
+# Для snapshot.ubuntu.com нужен https, поэтому сначала ca-certificates.
+# При 503 повторяем запрос к тому же snapshot, не переключаясь на живой архив.
 ARG APT_SNAPSHOT
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates \
- && apt-get update -o APT::Update::Error-Mode=any --snapshot "$APT_SNAPSHOT" \
- && apt-get install -y --no-install-recommends --snapshot "$APT_SNAPSHOT" \
+COPY --chmod=755 scripts/retry-build-step.sh /usr/local/bin/retry-build-step
+RUN retry-build-step apt-get update -o APT::Update::Error-Mode=any \
+ && retry-build-step apt-get install -y --no-install-recommends ca-certificates \
+ && retry-build-step apt-get update -o APT::Update::Error-Mode=any --snapshot "$APT_SNAPSHOT" \
+ && retry-build-step apt-get install -y --no-install-recommends --snapshot "$APT_SNAPSHOT" \
       ca-certificates curl git less unzip build-essential \
       zsh zsh-autosuggestions zsh-syntax-highlighting direnv \
       stow ripgrep fd-find eza poppler-utils shellcheck \
@@ -213,8 +216,9 @@ RUN cd /opt/pi-tools && npm ci --ignore-scripts --no-audit --no-fund \
 # Install Chromium and its OS libraries at build time, not on the first agent
 # call. Profiles are isolated per session; this is NOT a security boundary.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers
-RUN printf 'APT::Snapshot "%s";\n' "$APT_SNAPSHOT" > /tmp/playwright-apt.conf \
- && APT_CONFIG=/tmp/playwright-apt.conf /opt/pi-tools/node_modules/.bin/playwright install --with-deps chromium \
+RUN printf 'APT::Snapshot "%s";\nAPT::Update::Error-Mode "any";\n' "$APT_SNAPSHOT" > /tmp/playwright-apt.conf \
+ && APT_CONFIG=/tmp/playwright-apt.conf retry-build-step /opt/pi-tools/node_modules/.bin/playwright install-deps chromium \
+ && /opt/pi-tools/node_modules/.bin/playwright install chromium \
  && chmod -R a+rX /opt/playwright-browsers \
  && rm -rf /var/lib/apt/lists/* /root/.npm /tmp/playwright-apt.conf
 COPY pi-tools/serena-context.yml /opt/pi-tools/serena-context.yml
