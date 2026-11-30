@@ -1,3 +1,4 @@
 .env
 __pycache__/
 pi-tools/node_modules/
+web-tools/node_modules/

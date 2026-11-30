@@ -1,0 +1,42 @@
+#!/bin/sh
+set -eu
+
+root=$(dirname -- "$(readlink -f -- "$0")")
+jar=$root/tla2tools.jar
+case ${0##*/} in
+  tla-lint)
+    if [ "$#" -ne 1 ]; then
+      echo 'Usage: tla-lint FILE.tla' >&2
+      exit 64
+    fi
+    # SANY searches cwd first, not the input file's directory.
+    cd -- "$(dirname -- "$1")"
+    exec java "-DTLA-Library=${TLA_LIBRARY:-}" -cp "$jar" tla2sany.SANY -error-codes "./${1##*/}"
+    ;;
+  tla-fmt)
+    if [ "${1:-}" = --stdin ]; then
+      # SANY requires the filename to match the module header. Keep the real
+      # basename but format an isolated copy of the (possibly unsaved) buffer.
+      file=$2
+      shift 2
+      dir=$(cd -- "$(dirname -- "$file")" && pwd -P)
+      tmp=$(mktemp -d)
+      trap 'rm -rf -- "$tmp"' EXIT
+      trap 'exit 1' HUP INT TERM
+      input=$tmp/${file##*/}
+      cat > "$input"
+      cd "$dir"
+      java "-DTLA-Library=$dir${TLA_LIBRARY:+:$TLA_LIBRARY}" -cp "$jar" formatter.Main "$@" "$input"
+    else
+      exec java "-DTLA-Library=${TLA_LIBRARY:-}" -cp "$jar" formatter.Main "$@"
+    fi
+    ;;
+  tla-lsp)
+    export CLASSPATH="$jar"
+    exec "$root/.venv/bin/tla-sany-lsp" "$@"
+    ;;
+  tlc)
+    exec java "-DTLA-Library=${TLA_LIBRARY:-}" -cp "$jar" tlc2.TLC "$@"
+    ;;
+  *) exit 64 ;;
+esac

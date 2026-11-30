@@ -1,0 +1,5 @@
+{
+  "name": "devenv-tla-tools",
+  "private": true,
+  "dependencies": { "pi-lsp": "0.1.8" }
+}

@@ -1,0 +1,139 @@
+diff --git a/tla_sany_lsp/parser.py b/tla_sany_lsp/parser.py
+--- a/tla_sany_lsp/parser.py
++++ b/tla_sany_lsp/parser.py
+@@ -2,6 +2,5 @@
+ 
+ from __future__ import annotations
+-import sys
+ import os
+ from typing import Any
+ import jpype
+@@ -14,6 +13,7 @@
+ LogLevel = jpype.JClass("tla2sany.output.LogLevel")
+ SANY = jpype.JClass("tla2sany.drivers.SANY")
+ SemanticNode = jpype.JClass("tla2sany.semantic.SemanticNode")
++OpApplNode = jpype.JClass("tla2sany.semantic.OpApplNode")
+ OpDefNode = jpype.JClass("tla2sany.semantic.OpDefNode")
+ ModuleNode = jpype.JClass("tla2sany.semantic.ModuleNode")
+ Location = jpype.JClass("tla2sany.st.Location")
+@@ -47,7 +47,12 @@
+             out = OutErrSanyOutput(
+                 ToolIO.err, ToolIO.err, LogLevel.INFO, LogLevel.ERROR
+             )
+-        spec = SpecObj(file)
++        # One LSP process may serve several directories, with identically
++        # named modules. Anchor resolution to the document, never the LSP cwd.
++        ToolIO.setUserDir(os.path.dirname(os.path.abspath(file)))
++        search_paths = os.environ.get("TLA_LIBRARY", "").split(os.pathsep)
++        resolver = SimpleFilenameToStream(jpype.JArray(jpype.JString)(list(filter(None, search_paths))))
++        spec = SpecObj(file, resolver)
+         try:
+             assert SANY.frontEndMain(spec, file, out) == 0
+             assert spec.getSemanticErrors().isSuccess()
+@@ -62,7 +67,7 @@
+         self.mt = self.spec.getExternalModuleTable()
+         self.root = self.mt.getRootModule()
+ 
+-        self.locator = SimpleFilenameToStream()
++        self.locator = spec.getResolver()
+ 
+         self.files: dict[str, list[str]] = {}
+         self.locations: dict[str, list[tuple[Location, int, SemanticNode]]] = {}
+@@ -98,27 +103,27 @@
+             self.locations[path] = []
+         self.locations[path].append((loc, depth, node))
+ 
+-        print(depth * "|", repr(node), loc, file=sys.stderr)
+-        print(self.print_loc(loc, prefix=depth * "|" + " "), file=sys.stderr)
+-
+         for child in node.getListOfChildren():
+             self.visit(child, depth + 1)
+ 
+-        print((depth - 1) * "|", "`", sep="", file=sys.stderr)
+-
+     def lookup_cursor(self, file: str, line: int, col: int) -> SemanticNode | None:
+         file = os.path.abspath(file)
+         max_depth = 0
+         target: SemanticNode | None = None
+-        for loc, depth, node in self.locations[file]:
++        for loc, depth, node in self.locations.get(file, []):
+             line0, col0, line1, col1 = (x - 1 for x in loc.getCoordinates())
+-            if line0 <= line <= line1:
+-                if col0 <= col <= col1:
+-                    if depth > max_depth:
+-                        target = node
+-                        max_depth = depth
++            if (line0, col0) <= (line, col) <= (line1, col1) and depth > max_depth:
++                target = node
++                max_depth = depth
+         return target
+ 
++    def resolve_node(self, node: SemanticNode) -> SemanticNode | None:
++        if isinstance(node, OpApplNode):
++            operator = node.getOperator()
++            if isinstance(operator, OpDefNode):
++                return operator.getSource() or operator
++        return self.resolve_symbol(self.print_loc(node.getLocation()))
++
+     def resolve_symbol(self, name: str | UniqueString) -> SemanticNode | None:
+         if isinstance(name, str):
+             name = UniqueString.of(name)
+diff --git a/tla_sany_lsp/server.py b/tla_sany_lsp/server.py
+--- a/tla_sany_lsp/server.py
++++ b/tla_sany_lsp/server.py
+@@ -1,5 +1,6 @@
+ #!/usr/bin/env python3
+ 
++from pathlib import Path
+ from urllib.parse import urlparse, unquote
+ from pygls.lsp.server import LanguageServer
+ from lsprotocol import types
+@@ -20,6 +21,7 @@
+         self.parsers: dict[str, Parser] = {}
+ 
+     def init_parser(self, uri: str) -> list[types.Diagnostic]:
++        self.parsers.pop(uri, None)
+         try:
+             self.parsers[uri] = Parser.create_parser(uri_to_path(uri))
+             return []
+@@ -47,4 +49,4 @@
+     def get_parser(self, uri: str) -> Parser:
+         if uri not in self.parsers:
+             self.init_parser(uri)
+-        return self.parsers[uri]
++        return self.parsers.get(uri)
+@@ -81,6 +83,9 @@
+     document_uri = params.text_document.uri
+     pos = params.position
+     parser = ls.get_parser(document_uri)
++    if parser is None:
++        return
+     node = parser.lookup_cursor(uri_to_path(document_uri), pos.line, pos.character)
+-    symbol = parser.print_loc(node.getLocation())
+-    resolved = parser.resolve_symbol(symbol)
++    if node is None:
++        return
++    resolved = parser.resolve_node(node)
+@@ -94,5 +99,5 @@
+     line0, col0, line1, col1 = (x - 1 for x in loc.getCoordinates())
+ 
+     return types.Location(
+-        uri=f"file://{parser.get_path_from_name(loc.source())}",
++        uri=Path(parser.get_path_from_name(loc.source())).as_uri(),
+         range=types.Range(
+@@ -109,10 +114,13 @@
+     document_uri = params.text_document.uri
+ 
+     parser = ls.get_parser(document_uri)
++    if parser is None:
++        return
+     node = parser.lookup_cursor(uri_to_path(document_uri), pos.line, pos.character)
++    if node is None:
++        return
+ 
+     hover_content = [] + [str(comment) for comment in node.getPreComments() or []]
+ 
+-    symbol = parser.print_loc(node.getLocation())
+-    resolved = parser.resolve_symbol(symbol)
++    resolved = parser.resolve_node(node)
+     if resolved:

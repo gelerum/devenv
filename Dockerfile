@@ -189,6 +189,24 @@ RUN fetch "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-
  && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 \
  && rm /tmp/node.tar.xz
 
+# Fallback CLI tools for agents and editors; project-local tools can override them.
+COPY web-tools/package.json web-tools/package-lock.json /opt/web-tools/
+RUN cd /opt/web-tools && npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
+ && for tool in eslint htmlhint prettier stylelint; do \
+      ln -s "/opt/web-tools/node_modules/.bin/$tool" "/usr/local/bin/$tool" && "$tool" --version || exit 1; \
+    done
+COPY --chmod=755 web-tools/devenv-json-lint.mjs /opt/web-tools/devenv-json-lint.mjs
+RUN ln -s /opt/web-tools/devenv-json-lint.mjs /usr/local/bin/devenv-json-lint
+
+# Taplo CLI for Pi checks even before Neovim installs its LSP via Mason.
+ARG TAPLO_VERSION=0.10.0
+ARG TAPLO_SHA256=8fe196b894ccf9072f98d4e1013a180306e17d244830b03986ee5e8eabeb6156
+RUN fetch "https://github.com/tamasfe/taplo/releases/download/${TAPLO_VERSION}/taplo-linux-x86_64.gz" "$TAPLO_SHA256" /tmp/taplo.gz \
+ && gzip -dc /tmp/taplo.gz > /usr/local/bin/taplo \
+ && chmod +x /usr/local/bin/taplo \
+ && taplo --version \
+ && rm /tmp/taplo.gz
+
 COPY pi-tools/package.json pi-tools/package-lock.json /opt/pi-tools/
 RUN cd /opt/pi-tools && npm ci --ignore-scripts --no-audit --no-fund \
  && ln -s /opt/pi-tools/node_modules/.bin/pnpm /usr/local/bin/pnpm
@@ -241,6 +259,15 @@ RUN printf '#!/bin/sh\nexec /usr/bin/python3 /usr/local/lib/devenv/jupyter_proje
  && chmod +x /usr/local/bin/devenv-jupyter \
  && printf '#!/bin/sh\nexec /opt/jupyter/.venv/bin/ruff "$@"\n' > /usr/local/bin/devenv-ruff \
  && chmod +x /usr/local/bin/devenv-ruff
+
+# SQLFluff is shared by all projects without touching their Python environments.
+COPY sql-tools/pyproject.toml sql-tools/uv.lock /opt/sql-tools/
+RUN UV_PROJECT_ENVIRONMENT=/opt/sql-tools/.venv UV_CACHE_DIR=/tmp/sql-tools-uv-cache \
+      uv sync --project /opt/sql-tools --frozen --no-dev \
+        --python /usr/bin/python3 --no-python-downloads \
+ && ln -s /opt/sql-tools/.venv/bin/sqlfluff /usr/local/bin/sqlfluff \
+ && sqlfluff --version \
+ && rm -rf /tmp/sql-tools-uv-cache
 
 # Serena's own lock pins transitive Python dependencies. Keep a dedicated venv,
 # no uvx downloads on startup and no dependency on any project's .venv.
@@ -444,7 +471,8 @@ COPY managed-settings.json /etc/claude-code/managed-settings.json
 COPY entrypoint.sh /usr/local/bin/devenv-entrypoint
 COPY scripts/agent_storage.py /usr/local/lib/devenv/agent_storage.py
 COPY --chmod=644 pi-tools/openai-accounts.ts /usr/local/lib/devenv/pi-openai-accounts.ts
-COPY scripts/prime_hindsight.py /usr/local/lib/devenv/prime_hindsight.py
+COPY scripts/prime_hindsight.py scripts/prime_setup.py /usr/local/lib/devenv/
+COPY prime/ /usr/local/share/devenv/prime/
 COPY --chmod=755 agent-launcher.sh /usr/local/bin/devenv-agent
 RUN for agent in claude codex pi; do ln -s /usr/local/bin/devenv-agent "$HOME/.local/bin/$agent"; done
 

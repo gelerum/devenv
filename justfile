@@ -12,8 +12,10 @@ repo := source_directory()
 src := repo + "/"
 # Проект - корень git-репозитория или текущая папка
 root := shell('git -C "$1" rev-parse --show-toplevel 2>/dev/null || echo "$1"', invocation_directory())
-# compose принимает в имени проекта только [a-z0-9_-]
-project := replace_regex(replace_regex(lowercase(file_name(root)), '[^a-z0-9_-]', ''), '^[_-]+', '')
+# Изолируем контейнер и том Prime даже у одноимённых checkout'ов.
+project_label := replace_regex(replace_regex(lowercase(file_name(root)), '[^a-z0-9_-]', ''), '^[_-]+', '')
+project_hash := shell('hash=$(printf "%s" "$1" | sha256sum) && printf "%.16s" "$hash"', root)
+project := "devenv-" + project_label + "-" + project_hash
 container := project + "-dev-1"
 local := if path_exists(root / "compose.local.yaml") == "true" { "-f compose.local.yaml" } else { "" }
 gpu := if path_exists("/dev/nvidiactl") == "true" { "-f '" + src + "compose.gpu.yaml'" } else { "" }
@@ -46,11 +48,21 @@ jupyter:
     {{compose}} up -d -y
     podman exec {{container}} devenv-jupyter --detach
 
+# Не открывать Prime или его том у одноимённого проекта в другом каталоге.
+[private]
+_prime-container:
+    workspace=$(podman inspect --type container -f '{{{{.Config.WorkingDir}}' {{container}} 2>/dev/null) || workspace='{{root}}'; [ "$workspace" = '{{root}}' ] || { printf 'Container %s belongs to %s, not %s\n' '{{container}}' "$workspace" '{{root}}' >&2; exit 1; }
+    [ "$(podman inspect -f '{{{{.State.Running}}' {{container}} 2>/dev/null)" = true ] || { {{volumes}} && {{compose}} up -d -y; }
+    workspace=$(podman inspect --type container -f '{{{{.Config.WorkingDir}}' {{container}}) && [ "$workspace" = '{{root}}' ] || { printf 'Cannot verify the workspace of %s\n' '{{container}}' >&2; exit 1; }
+
 # Оставляем проектный контейнер живым после выхода из клиента Prime.
 [positional-arguments]
-prime *args:
-    [ "$(podman inspect -f '{{{{.State.Running}}' {{container}} 2>/dev/null)" = true ] || { {{volumes}} && {{compose}} up -d -y; }
+prime *args: _prime-container
     podman exec -it {{container}} prime-agent "$@"
+
+# Явно включить профиль в локальном томе текущего проекта.
+prime-setup: _prime-container
+    podman exec {{container}} /usr/bin/python3 /usr/local/lib/devenv/prime_setup.py
 
 # Готовый граф без агента: отдельный одноразовый контейнер, Ctrl+C останавливает.
 # Явный publish работает и без ports в compose.local.yaml; наружу порт не открыт.

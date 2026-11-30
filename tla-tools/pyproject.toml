@@ -1,0 +1,8 @@
+[project]
+name = "devenv-tla-tools"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["tla-sany-lsp"]
+
+[tool.uv.sources]
+tla-sany-lsp = { git = "https://github.com/jimmy-zx/tla-sany-lsp", rev = "a2eb46bd40f32e0687608e87c4dd3f66d0e5def4" }

@@ -107,6 +107,7 @@ def make_dirs(home):
             (root / agent / "data" / name).mkdir(parents=True, exist_ok=True)
     (root / "pi/data/hindsight").mkdir(parents=True, exist_ok=True, mode=0o700)
     runtime_root(home).mkdir(parents=True, exist_ok=True, mode=0o700)
+    (home / ".local/share/devenv/agents/pi/npm").mkdir(parents=True, exist_ok=True, mode=0o700)
     (home / ".local/share/devenv/nix").mkdir(parents=True, exist_ok=True)
     auth = root / "pi/auth/auth.json"
     if not auth.exists():

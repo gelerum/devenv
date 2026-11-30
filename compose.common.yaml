@@ -48,6 +48,8 @@ services:
       - ${HOME}/.config/devenv/agents/pi/data/memory:/home/q/.pi/agent/memory:z
       - ${HOME}/.config/devenv/agents/pi/data/subagents:/home/q/.pi/agent/subagents:z
       - ${HOME}/.config/devenv/agents/pi/data/hindsight:/home/q/.hindsight:z
+      # Установленные npm-пакеты Pi, не кэш npm и не данные для Syncthing.
+      - ${HOME}/.local/share/devenv/agents/pi/npm:/home/q/.pi/agent/npm:z
       - devenv-cache:/home/q/.cache/devenv
       - devenv-mason:/home/q/.local/share/nvim/mason
       # Папка, а не том: так store видно на хосте. Отдельно от /nix хоста
