@@ -36,8 +36,6 @@ update_tools() {
 		"https://registry-1.docker.io/v2/library/ubuntu/manifests/$(arg UBUNTU_VERSION)" |
 		tr -d '\r' | sed -n 's/^docker-content-digest: //Ip')"
 
-	set_arg APT_SNAPSHOT "$(date -u +%Y%m%dT000000Z)"
-
 	read -r v sha < <(github_release sharkdp/bat 'bat_{v}_amd64.deb')
 	set_arg BAT_VERSION "$v" && set_arg BAT_SHA256 "$sha"
 

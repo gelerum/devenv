@@ -1,7 +1,7 @@
 # Версии и хеши обновляет scripts/update-versions.sh. Только linux/amd64.
 ARG UBUNTU_VERSION=24.04
 ARG UBUNTU_DIGEST=sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
-ARG APT_SNAPSHOT=20261130T000000Z
+ARG APT_SNAPSHOT=""
 ARG BAT_VERSION=0.27.0
 ARG BAT_SHA256=cbcdec9f7a1fa051a2ff931a6db3219cc714717eb0b316368baecda34df824ab
 ARG NVIM_VERSION=0.12.6
@@ -56,15 +56,26 @@ ARG UNDERSTAND_ANYTHING_REF=b861852dda79273bd9d2e01c3160d42e2df510d2
 ARG DOTFILES_REPO=https://github.com/gelerum/dotfiles
 ARG DOTFILES_REF=a5e20e0ea42094678d93092eed7f2a2d1e156a1e
 
+# CI использует обычные зеркала Ubuntu: snapshot.ubuntu.com может часами
+# отдавать 503 на .deb. Снапшот включается явно для сборок с фиксированным APT.
+FROM ubuntu:${UBUNTU_VERSION}@${UBUNTU_DIGEST} AS apt-base
+ARG APT_SNAPSHOT
+RUN printf '%s\n' 'APT::Update::Error-Mode "any";' 'Acquire::Retries "1";' \
+      'Acquire::http::Timeout "20";' 'Acquire::https::Timeout "20";' \
+      > /etc/apt/apt.conf.d/99devenv-build \
+ && if [ -n "$APT_SNAPSHOT" ]; then \
+      apt-get update \
+      && apt-get install -y --no-install-recommends ca-certificates \
+      && rm -rf /var/lib/apt/lists/* \
+      && printf 'APT::Snapshot "%s";\n' "$APT_SNAPSHOT" >> /etc/apt/apt.conf.d/99devenv-build; \
+    fi
+
 # dotfiles на зафиксированном коммите. Локальная сборка подменяет стадию dotfiles
 # своей папкой: --build-context dotfiles=<путь> (just build), тогда клон не нужен
-FROM ubuntu:${UBUNTU_VERSION}@${UBUNTU_DIGEST} AS dotfiles-git
-ARG APT_SNAPSHOT DOTFILES_REPO DOTFILES_REF
-COPY --chmod=755 scripts/retry-build-step.sh /usr/local/bin/retry-build-step
-RUN retry-build-step apt-get update -o APT::Update::Error-Mode=any \
- && retry-build-step apt-get install -y --no-install-recommends ca-certificates \
- && retry-build-step apt-get update -o APT::Update::Error-Mode=any --snapshot "$APT_SNAPSHOT" \
- && retry-build-step apt-get install -y --no-install-recommends --snapshot "$APT_SNAPSHOT" git \
+FROM apt-base AS dotfiles-git
+ARG DOTFILES_REPO DOTFILES_REF
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates git \
  && git init -q /dotfiles \
  && git -C /dotfiles fetch -q --depth 1 "$DOTFILES_REPO" "$DOTFILES_REF" \
  && git -C /dotfiles checkout -q FETCH_HEAD
@@ -72,22 +83,17 @@ RUN retry-build-step apt-get update -o APT::Update::Error-Mode=any \
 FROM scratch AS dotfiles
 COPY --from=dotfiles-git /dotfiles /
 
-FROM ubuntu:${UBUNTU_VERSION}@${UBUNTU_DIGEST}
+FROM apt-base
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 IN_CONTAINER=1
 
-# Для snapshot.ubuntu.com нужен https, поэтому сначала ca-certificates.
-# При 503 повторяем запрос к тому же snapshot, не переключаясь на живой архив.
-ARG APT_SNAPSHOT
-COPY --chmod=755 scripts/retry-build-step.sh /usr/local/bin/retry-build-step
-RUN retry-build-step apt-get update -o APT::Update::Error-Mode=any \
- && retry-build-step apt-get install -y --no-install-recommends ca-certificates \
- && retry-build-step apt-get update -o APT::Update::Error-Mode=any --snapshot "$APT_SNAPSHOT" \
- && retry-build-step apt-get install -y --no-install-recommends --snapshot "$APT_SNAPSHOT" \
+# Node и npm устанавливаются вместе из закреплённого архива ниже.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
       ca-certificates curl git less unzip build-essential \
       zsh zsh-autosuggestions zsh-syntax-highlighting direnv \
       stow ripgrep fd-find eza poppler-utils shellcheck \
       pkg-config libssl-dev libffi-dev zlib1g-dev libsqlite3-dev \
-      nodejs npm python3 python3-venv xz-utils \
+      python3 python3-venv xz-utils \
       openjdk-21-jre-headless protobuf-compiler \
  && rm -rf /var/lib/apt/lists/* \
  && ln -s /usr/bin/fdfind /usr/local/bin/fd
@@ -216,11 +222,9 @@ RUN cd /opt/pi-tools && npm ci --ignore-scripts --no-audit --no-fund \
 # Install Chromium and its OS libraries at build time, not on the first agent
 # call. Profiles are isolated per session; this is NOT a security boundary.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers
-RUN printf 'APT::Snapshot "%s";\nAPT::Update::Error-Mode "any";\n' "$APT_SNAPSHOT" > /tmp/playwright-apt.conf \
- && APT_CONFIG=/tmp/playwright-apt.conf retry-build-step /opt/pi-tools/node_modules/.bin/playwright install-deps chromium \
- && /opt/pi-tools/node_modules/.bin/playwright install chromium \
+RUN /opt/pi-tools/node_modules/.bin/playwright install --with-deps chromium \
  && chmod -R a+rX /opt/playwright-browsers \
- && rm -rf /var/lib/apt/lists/* /root/.npm /tmp/playwright-apt.conf
+ && rm -rf /var/lib/apt/lists/* /root/.npm /etc/apt/apt.conf.d/99devenv-build
 COPY pi-tools/serena-context.yml /opt/pi-tools/serena-context.yml
 
 # Менеджеры версий: нужные версии языков скачиваются по файлам проекта в ~/.cache/devenv (том)
