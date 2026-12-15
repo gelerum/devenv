@@ -455,14 +455,27 @@ LLM_API_KEY="$(sops decrypt --extract '["llm-api-key"]' hosts/calculation/secret
 
 Для локальных правок в `dotfiles` сначала выполните `just build` из checkout `devenv`, затем пересоздайте нужные контейнеры. Для опубликованного образа нужен `DOTFILES_REF` с расширением.
 
+### PRISM и Storm
+
+Оба CLI входят в образ `devenv` (Linux amd64). После `just build` пересоздайте контейнер и проверьте `prism -version` и `storm --version`.
+
+Для модели в формате PRISM:
+
+```sh
+prism model.prism -pf 'P=? [ F "done" ]'
+storm --prism model.prism --prop 'P=? [ F "done" ]'
+```
+
 ### TLA+
+
+Обёртки есть в `tla-tools/`, но текущий Dockerfile не устанавливает их и зависимости. Команды ниже описывают интерфейс отдельно настроенного окружения TLA+.
 
 - `tla-lint Spec.tla` — SANY: синтаксис, семантика и предупреждения, без изменения файлов. `tlc -config Spec.cfg Spec.tla` — отдельный запуск model checker.
 - `tla-fmt Spec.tla` печатает результат; явное форматирование на месте: `tla-fmt Spec.tla Spec.tla`. По умолчанию отступ 4 пробела, целевая ширина 80; переопределить можно через `--indent` и `--width`. Сверка AST включена по умолчанию.
 - Neovim: Tree-sitter для `.tla`, Conform при сохранении и по `<leader>cf`, LSP-диагностика при открытии и сохранении, `gd` и `K` на сохранённом тексте.
 - Pi: диагностика LSP после `write`/`edit`; `lsp_definition` и `lsp_hover` для сохранённых спецификаций. Автоформатирования в Pi нет. Для дополнительных модулей можно задать `TLA_LIBRARY` (список абсолютных путей через `:`).
 
-Для локального запуска соберите образ через `just build` с соседним checkout `dotfiles` и пересоздайте контейнер. Опубликованному образу понадобится `DOTFILES_REF` с настройками TLA+.
+Для интеграции с редакторами также нужен checkout `dotfiles` (или `DOTFILES_REF`) с настройками TLA+.
 
 ### Старая файловая память pi
 
@@ -593,6 +606,20 @@ project_doc_fallback_filenames = ["CLAUDE.md"]
 
 Документация: [Codex AGENTS.md](https://developers.openai.com/codex/guides/agents-md),
 [Claude memory](https://code.claude.com/docs/en/memory#agentsmd).
+
+## Pi с rootless Docker хоста (по запросу)
+
+На `calculation` войдите как `q` и из каталога доверенного проекта выполните `just pi-host-docker` с локальным `justfile` этого репозитория. Если он не импортирован в `~/.justfile`, используйте `just --justfile ~/2_Code/devenv/justfile --working-directory "$PWD" pi-host-docker`. Режим проверяет `docker info` на пользовательском сокете, добавляет Docker CLI и Compose к текущему образу `devenv` и запускает одноразовый контейнер Pi. Обычные рецепты сокет не подключают.
+
+Если `git rev-parse --show-toplevel` показывает домашний каталог вместо проекта, запустите из корня проекта с `DEVENV_PROJECT_ROOT="$PWD" just pi-host-docker`. Рецепт не монтирует домашний каталог целиком вместо рабочего проекта: это перекрыло бы home внутри контейнера. `compose.local.yaml` ищется в выбранном корне.
+
+Тома `devenv-cache` и `devenv-mason` создаются в Podman, где запускается контейнер Pi. Если старая версия рецепта сообщает `external volume "devenv-cache" not found`, попробуйте `env -u DOCKER_HOST -u DOCKER_CONTEXT just pi-host-docker`: эти переменные могли направить Compose к другому daemon. В актуальном рецепте они снимаются для запуска Compose, а Docker внутри Pi по-прежнему использует сокет Docker хоста.
+
+В Pi попросите проверить `docker info` и `docker compose version`, затем поднять тестовый стек: `docker compose -p pi-smoke up -d --wait`, посмотреть `ps` и `logs` с тем же `-p`, после прогона выполнить `docker compose -p pi-smoke down`. Если нужен веб-порт, для пилота публикуйте его только на loopback сервера. Выход из Pi удаляет контейнер агента, **но не останавливает** поднятый им стек.
+
+Проект смонтирован по тому же абсолютному пути, что и на сервере: относительные bind mounts Compose работают с незакоммиченными файлами. Дополнительные каталоги можно подключить через `services.dev.volumes` в `compose.local.yaml` в корне проекта. Для входных данных Nextflow укажите один и тот же абсолютный путь с обеих сторон, например `/home/q/data:/home/q/data:ro,z`. Перезапустите `just pi-host-docker`, чтобы применить изменения. GPU-оверлей для самого агента не подключается.
+
+Docker daemon хоста получит доступ к файлам, которые может читать `q`, не только к проекту; агент получает управление всеми контейнерами этого daemon. Не используйте режим для непроверенного кода. Сокет системного Docker или Podman этот рецепт не подключает.
 
 ## Свой образ и языки
 

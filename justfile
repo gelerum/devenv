@@ -10,8 +10,8 @@ export PODMAN_COMPOSE_WARNING_LOGS := "false"
 repo := source_directory()
 # Откуда брать compose-файлы; remote.just подменяет на GitHub
 src := repo + "/"
-# Проект - корень git-репозитория или текущая папка
-root := shell('git -C "$1" rev-parse --show-toplevel 2>/dev/null || echo "$1"', invocation_directory())
+# Проект — указанный каталог, корень git-репозитория или текущая папка.
+root := shell('if [ -n "${DEVENV_PROJECT_ROOT:-}" ]; then cd -- "$1" && cd -- "$DEVENV_PROJECT_ROOT" && pwd -P; else git -C "$1" rev-parse --show-toplevel 2>/dev/null || printf "%s\n" "$1"; fi', invocation_directory())
 # Изолируем контейнер и том Prime даже у одноимённых checkout'ов.
 project_label := replace_regex(replace_regex(lowercase(file_name(root)), '[^a-z0-9_-]', ''), '^[_-]+', '')
 project_hash := shell('hash=$(printf "%s" "$1" | sha256sum) && printf "%.16s" "$hash"', root)
@@ -113,6 +113,38 @@ pull:
 # папки ../dotfiles или DEVENV_DOTFILES как есть, с незакоммиченными правками; нет папки - с GitHub
 build:
     podman build -t "${DEVENV_IMAGE:-ghcr.io/gelerum/devenv:latest}" {{ if path_exists(dotfiles) == "true" { "--build-context dotfiles='" + dotfiles + "' --label devenv.dotfiles.ref=local" } else { "" } }} '{{repo}}'
+
+# Одноразовый Pi с доступом к rootless Docker хоста. Только явный запуск.
+[positional-arguments]
+pi-host-docker *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{quote(root)}}
+    if [[ $(pwd -P) == "$(cd -- "$HOME" && pwd -P)" ]]; then
+      echo 'Refusing to mount HOME as the workspace: it masks the container home.' >&2
+      echo 'From your project directory, retry with DEVENV_PROJECT_ROOT="$PWD".' >&2
+      exit 1
+    fi
+    socket="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock"
+    if [[ ! -S "$socket" ]]; then
+      printf 'Rootless Docker socket missing: %s\nCheck: systemctl --user status docker\n' "$socket" >&2
+      exit 1
+    fi
+    security=$(env -u DOCKER_CONTEXT DOCKER_HOST="unix://$socket" docker info --format '{{{{range .SecurityOptions}}{{{{println .}}{{{{end}}')
+    if ! grep -Fxq 'name=rootless' <<<"$security"; then
+      echo 'Docker did not report rootless mode; refusing to launch.' >&2
+      exit 1
+    fi
+    export DEVENV_HOST_DOCKER_SOCKET="$socket"
+    printf 'Pi can control your host Docker and access files readable by its daemon.\n' >&2
+    {{volumes}}
+    podman build -t localhost/devenv-host-docker:local \
+      --build-arg "DEVENV_BASE=${DEVENV_IMAGE:-ghcr.io/gelerum/devenv:latest}" \
+      -f {{quote(repo / "Dockerfile.host-docker")}} {{quote(repo)}}
+    # Keep the Compose provider on Podman, even from a shell configured for Docker.
+    env -u DOCKER_HOST -u DOCKER_CONTEXT podman compose -p {{project}}-host-docker \
+      -f {{quote(repo / "compose.base.yaml")}} {{local}} -f {{quote(repo / "compose.host-docker.yaml")}} \
+      run --rm --no-deps dev pi "$@"
 
 # Явный перенос старых данных; оригиналы не удаляются, конфликты не затираются.
 migrate-agents:

@@ -9,6 +9,11 @@ ARG NVIM_SHA256=c5729f72f4e1928b5a986237f6b9e0751471724734389c3d6110dab857a805a0
 # grpcurl: обновлять вручную по digest из GitHub Releases.
 ARG GRPCURL_VERSION=1.9.4
 ARG GRPCURL_SHA256=97e13d58d2733a0e62cd2571d1d5f0c02823f0d25282f08bddedf1ad9c5d1736
+# Model checkers: обновлять вручную по digest из GitHub Releases и проверять на Ubuntu.
+ARG PRISM_VERSION=4.12
+ARG PRISM_SHA256=c3afc1725ab7baf953822b210de8370af72dd7aaabefea751caa82b30105eb32
+ARG STORM_VERSION=2.0.0
+ARG STORM_SHA256=54d5c0b15c1ae7687897b43d118f62a3b6d7a2d1c30eec69dc760c0c37bf655a
 ARG GO_VERSION=1.27.5
 ARG GO_SHA256=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 ARG UV_VERSION=0.13.15
@@ -101,6 +106,27 @@ RUN apt-get update \
 # fetch <url> <sha256> <файл> - скачать и проверить хеш
 RUN printf '#!/bin/sh\nset -e\ncurl -fsSL --retry 5 --retry-all-errors -o "$3" "$1"\necho "$2  $3" | sha256sum -c --quiet\n' > /usr/local/bin/fetch \
  && chmod +x /usr/local/bin/fetch
+
+# install.sh прописывает абсолютный путь в launcher; вызываем его после распаковки в /opt.
+ARG PRISM_VERSION PRISM_SHA256
+RUN fetch "https://github.com/prismmodelchecker/prism/releases/download/v${PRISM_VERSION}/prism-${PRISM_VERSION}-linux64-x86.tar.gz" "$PRISM_SHA256" /tmp/prism.tar.gz \
+ && mkdir -p /opt/prism \
+ && tar -xzf /tmp/prism.tar.gz -C /opt/prism --strip-components=1 \
+ && (cd /opt/prism && ./install.sh silent) \
+ && ln -s /opt/prism/bin/prism /usr/local/bin/prism \
+ && prism -version \
+ && rm /tmp/prism.tar.gz
+
+# Пакет для Debian 12 подходит для Ubuntu 24.04; APT разрешает его зависимости.
+# Пакет кладёт библиотеки в /usr/lib без postinst, поэтому обновляем кэш загрузчика явно.
+ARG STORM_VERSION STORM_SHA256
+RUN fetch "https://github.com/moves-rwth/storm/releases/download/${STORM_VERSION}/storm-${STORM_VERSION}-debian12-amd64.deb" "$STORM_SHA256" /tmp/storm.deb \
+ && chmod a+r /tmp/storm.deb \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends /tmp/storm.deb \
+ && ldconfig \
+ && storm --version \
+ && rm -rf /tmp/storm.deb /var/lib/apt/lists/*
 
 ARG BAT_VERSION BAT_SHA256
 RUN fetch "https://github.com/sharkdp/bat/releases/download/v${BAT_VERSION}/bat_${BAT_VERSION}_amd64.deb" "$BAT_SHA256" /tmp/bat.deb \

@@ -1,0 +1,11 @@
+services:
+  dev:
+    image: localhost/devenv-host-docker:local
+    environment:
+      DOCKER_HOST: unix:///run/host-docker.sock
+    volumes:
+      - type: bind
+        source: ${DEVENV_HOST_DOCKER_SOCKET:?Set by just pi-host-docker}
+        target: /run/host-docker.sock
+        bind:
+          create_host_path: false
