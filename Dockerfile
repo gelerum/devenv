@@ -59,7 +59,7 @@ ARG NIX_LINT_RUST_VERSION=1.99.1
 ARG SERENA_REF=0cef825f802d5323f8cb4bda3a5af52bf704770f
 ARG UNDERSTAND_ANYTHING_REF=b861852dda79273bd9d2e01c3160d42e2df510d2
 ARG DOTFILES_REPO=https://github.com/gelerum/dotfiles
-ARG DOTFILES_REF=a5e20e0ea42094678d93092eed7f2a2d1e156a1e
+ARG DOTFILES_REF=7bed7c99530c74351bcaf95df6f1b18a544cac1b
 
 # CI использует обычные зеркала Ubuntu: snapshot.ubuntu.com может часами
 # отдавать 503 на .deb. Снапшот включается явно для сборок с фиксированным APT.
